@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="ne">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>मेस हिसाब - Gmail Auth + Cloud Sync + SQL Backup + Print</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    --bg:#f3f5f7;--card:#ffffff;--pri:#0b7a3e;--pri-dark:#085c2e;
+    --blue:#1565c0;--red:#c0392b;--border:#dde2e7;--text:#1f2937;
+  }
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:12px}
+  .topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;background:var(--card);padding:12px 15px;border-radius:12px;border:1px solid var(--border);margin-bottom:12px}
+  .topbar h2{margin:0;font-size:19px;color:var(--pri)}
+  .auth-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
+  .badge{background:#eef6f0;color:var(--pri);padding:4px 9px;border-radius:999px;font-weight:600}
+  .card{background:var(--card);padding:14px;margin:12px 0;border-radius:12px;border:1px solid var(--border)}
+  .card h3{margin:0 0 10px 0;font-size:16px;border-bottom:1px solid #eee;padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+  input,select,button,textarea{padding:9px 10px;margin:4px 0;width:100%;border-radius:8px;border:1px solid #cbd5e1;font-size:14px;background:#fff;font-family:inherit}
+  button{background:var(--pri);color:#fff;border:0;font-weight:600;cursor:pointer}
+  button:hover{background:var(--pri-dark)}
+  button.sec{background:#475569}
+  button.blue{background:var(--blue)}
+  button.danger{background:var(--red)}
+  button.small{width:auto;padding:6px 11px;font-size:13px;margin:2px}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row>*{flex:1;min-width:120px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  td,th{border-bottom:1px solid #e5e7eb;padding:7px 4px;text-align:center}
+  td:first-child,th:first-child{text-align:left}
+  .today{background:#fff8dc;font-weight:bold}
+  .pos{color:#c0392b;font-weight:bold}
+  .neg{color:#0b7a3e;font-weight:bold}
+  .credit-box{background:#fffbeb;border:1px solid #f59e0b;padding:10px;border-radius:8px;margin:6px 0;font-size:13px}
+  .part label{display:inline-flex;align-items:center;gap:6px;background:#eef6f0;padding:6px 10px;margin:4px;border-radius:8px;font-size:13px;cursor:pointer}
+  .part input{width:auto;margin:0}
+  .summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}
+  .stat{background:#f8fafc;border:1px solid var(--border);padding:10px;border-radius:8px}
+  .stat .lbl{font-size:12px;color:#475569}
+  .stat .val{font-size:16px;font-weight:700;margin-top:2px}
+  .modal-bg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);align-items:center;justify-content:center;padding:16px;z-index:50}
+  .modal{background:#fff;padding:18px;border-radius:12px;max-width:390px;width:100%;box-shadow:0 10px 25px rgba(0,0,0,.2)}
+  .reg select{padding:4px;margin:0;font-size:13px;width:auto}
+  .muted{color:#64748b;font-size:12px}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .tabs button{width:auto;background:#e2e8f0;color:#1e293b}
+  .tabs button.active{background:var(--pri);color:#fff}
+  .section{display:none}.section.active{display:block}
+  .print-only{display:none}
+  pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow-x:auto;font-size:12px;line-height:1.45}
+  @media print {
+    .topbar, .tabs, .no-print, button, select, .modal-bg { display: none !important; }
+    body { background: #fff; padding: 0; font-size: 12pt; }
+    .card { border: none; box-shadow: none; margin: 0; padding: 0; }
+    #tab-summary { display: block !important; }
+    .print-only { display: block !important; margin-bottom: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11pt; }
+    th, td { border: 1px solid #333; padding: 6px; }
+    .stat { border: 1px solid #666; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h2>🍚 मेस हिसाब (Gmail + Cloud + SQL + Print)</h2>
+  <div class="auth-bar">
+    <span class="badge" id="roleBadge">मोड: Guest (Local)</span>
+    <button class="small sec" onclick="openLoginModal()">Login / Gmail</button>
+    <button class="small blue" onclick="exportSQL()">⬇ SQL ब्याकअप</button>
+    <button class="small sec" onclick="document.getElementById('sqlFile').click()">⬆ SQL रिस्टोर</button>
+    <input type="file" id="sqlFile" accept=".sql,.txt" style="display:none" onchange="importSQL(event)">
+  </div>
+</div>
+
+<!-- सानो मोडल लगइन (Gmail/Email + Google OAuth + Local PIN) -->
+<div class="modal-bg" id="loginModal">
+  <div class="modal">
+    <h3 style="margin-top:0">Login / Gmail खाता</h3>
+    <p class="muted">सबै फोन र ल्यापटपमा साझा हिसाब चलाउन Supabase जिमेल (Email/Password वा Google) प्रयोग गर्नुहोस्।</p>
+    <input id="authEmail" type="email" placeholder="Gmail / Email">
+    <input id="authPass" type="password" placeholder="Password (6+ अक्षर)">
+    <div class="row">
+      <button onclick="gmailSignIn()">Gmail Login</button>
+      <button class="blue" onclick="gmailSignUp()">नयाँ Account</button>
+    </div>
+    <button class="sec" style="margin-top:6px" onclick="googleOAuthLogin()">Google बाट Login गर्नुहोस्</button>
+    <hr style="border:none;border-top:1px solid #eee;margin:12px 0">
+    <p class="muted">अफलाइन लोकल Admin PIN (डिफल्ट: <b>1234</b>):</p>
+    <input id="localPin" type="password" placeholder="Local Admin PIN">
+    <div class="row">
+      <button class="sec" onclick="localAdminLogin()">Local Admin</button>
+      <button class="danger" onclick="signOutAll()">Logout</button>
+    </div>
+    <button class="small sec" style="width:100%;margin-top:8px" onclick="closeLoginModal()">बन्द गर्नुहोस्</button>
+  </div>
+</div>
+
+<div class="tabs">
+  <button class="active" onclick="showTab('summary',this)">📊 Summary</button>
+  <button onclick="showTab('register',this)">🗓️ खाना + खाजा हाजिरी</button>
+  <button onclick="showTab('expense',this)">💸 खर्च / उधारो</button>
+  <button onclick="showTab('settings',this)">⚙️ सदस्य, Cloud र RLS SQL</button>
+</div>
+
+<!-- SUMMARY + PRINT TAB -->
+<div id="tab-summary" class="section active">
+  <div class="card">
+    <h3>
+      <span>महिनाको हिसाब सारांश (Pool Split)</span>
+      <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="small sec" onclick="syncAllCloud()">☁️ Cloud Sync</button>
+        <button class="small blue" onclick="window.print()">🖨️ प्रिन्ट / PDF</button>
+      </div>
+    </h3>
+    <div class="print-only">
+      <h2 style="margin:0;text-align:center">मेस हिसाब — मासिक सारांश रिपोर्ट</h2>
+      <p id="printSubtitle" style="text-align:center;margin:4px 0 0"></p>
+    </div>
+    <div class="row no-print">
+      <select id="sy" onchange="renderAll()"></select>
+      <select id="sm" onchange="renderAll()"></select>
+    </div>
+    <div id="report"></div>
+    <h4 style="margin:14px 0 6px">पसल उधारो तिर्न बाँकी</h4>
+    <div id="creditList"></div>
+    <h4 style="margin:14px 0 6px">यस महिनाको खर्च सूची</h4>
+    <div id="elist"></div>
+  </div>
+</div>
+
+<!-- REGISTER TAB -->
+<div id="tab-register" class="section">
+  <div class="card">
+    <h3>हाजिरी रजिस्टर (बिहान / बेलुका — खाना र खाजा)</h3>
+    <div class="row">
+      <select id="amember" onchange="loadRegister()"></select>
+      <select id="ay" onchange="loadRegister()"></select>
+      <select id="am" onchange="loadRegister()"></select>
+    </div>
+    <p class="muted">मान: 0 = खाएन, 0.5 = आधा, 1 = पूरै, 2 = आफू+अतिथि</p>
+    <div id="register" style="overflow-x:auto"></div>
+    <button onclick="saveRegister()">हाजिरी Save गर्नुहोस्</button>
+  </div>
+</div>
+
+<!-- EXPENSE TAB -->
+<div id="tab-expense" class="section">
+  <div class="card">
+    <h3>नयाँ खर्च / उधारो थप्नुहोस्</h3>
+    <div class="row">
+      <select id="ey"></select><select id="em"></select><select id="ed"></select>
+    </div>
+    <div class="row">
+      <div><label class="muted">कसले ल्याएको / तिरेको</label><select id="emember"></select></div>
+      <div><label class="muted">सामान / विवरण</label><input id="etitle" placeholder="तरकारी/ग्यास/रासन/खाजा"></div>
+      <div><label class="muted">रकम (रु.)</label><input id="eamount" type="number" min="0" step="0.01" placeholder="0"></div>
+    </div>
+    <div class="row">
+      <div>
+        <label class="muted">खर्च कसको हो?</label>
+        <select id="etype" onchange="togglePart()">
+          <option value="all">सबैको साझा पूल (खाना + खाजा)</option>
+          <option value="some">केही जनाको मात्र (बराबर भाग)</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">भुक्तानी तरिका</label>
+        <select id="paytype" onchange="toggleShop()">
+          <option value="cash">नगद तिरेको</option>
+          <option value="credit">पसल उधारो</option>
+        </select>
+      </div>
+    </div>
+    <input id="shop" placeholder="पसलको नाम" style="display:none">
+    <div id="partBox" class="part" style="display:none">
+      <p style="margin:6px 0 4px"><b>खाने मान्छे छान्नुहोस्:</b></p>
+      <div id="partList"></div>
+    </div>
+    <button onclick="addExp()">खर्च Save गर्नुहोस्</button>
+  </div>
+</div>
+
+<!-- SETTINGS + RLS SQL TAB -->
+<div id="tab-settings" class="section">
+  <div class="card">
+    <h3>पूल-विभाजन नियम (खाजा २५%)</h3>
+    <select id="splitMode" onchange="saveSettings()">
+      <option value="fixed25">Fixed Pool Split: कुल खर्चको २५% खाजा पूल + ७५% खाना पूल</option>
+      <option value="weighted25">Weighted Units: १ खाजा छाक = ०.२५ खाना छाक बराबर</option>
+    </select>
+  </div>
+  <div class="card">
+    <h3>सदस्य व्यवस्थापन</h3>
+    <div class="row">
+      <input id="newMemberName" placeholder="नयाँ सदस्यको नाम">
+      <button onclick="addMember()">सदस्य थप्नुहोस्</button>
+    </div>
+    <div id="memberList"></div>
+  </div>
+  <div class="card">
+    <h3>Supabase Cloud सिंक</h3>
+    <input id="sbUrl" value="https://idkonqpesfjwvjodjbtu.supabase.co" placeholder="Supabase URL">
+    <input id="sbKey" value="sb_publishable_QtW1T-p9P-vnqcDKDgoBlw_SxEIpDEI" placeholder="Supabase Key">
+    <div class="row">
+      <button class="blue" onclick="pullFromSupabase()">Pull (Cloud → Local)</button>
+      <button class="sec" onclick="pushAllToSupabase()">Push (Local → Cloud)</button>
+    </div>
+    <p id="sbStatus" class="muted"></p>
+  </div>
+  <div class="card">
+    <h3>
+      <span>Supabase RLS & Schema SQL (Dashboard मा रन गर्न)</span>
+      <button class="small blue" onclick="copyRlsSql()">SQL कपि गर्नुहोस्</button>
+    </h3>
+    <pre id="rlsSqlBox">-- मेस हिसाब: Supabase Tables + RLS Policies (Admin: navarajupadhayaya7@gmail.com)
+CREATE TABLE IF NOT EXISTS public.members (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS public.meal_attendance (
+  id BIGSERIAL PRIMARY KEY,
+  member_name TEXT NOT NULL,
+  att_date DATE NOT NULL,
+  shift TEXT NOT NULL CHECK (shift IN ('बिहान', 'बेलुका')),
+  meal_val NUMERIC(4,2) NOT NULL DEFAULT 0,
+  snack_val NUMERIC(4,2) NOT NULL DEFAULT 0,
+  UNIQUE (member_name, att_date, shift)
+);
+
+CREATE TABLE IF NOT EXISTS public.expenses (
+  id BIGSERIAL PRIMARY KEY,
+  member_name TEXT NOT NULL,
+  exp_date DATE NOT NULL,
+  title TEXT NOT NULL,
+  amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  participants TEXT,
+  is_credit BOOLEAN NOT NULL DEFAULT FALSE,
+  shop_name TEXT,
+  credit_paid BOOLEAN NOT NULL DEFAULT FALSE,
+  paid_by TEXT,
+  paid_at DATE
+);
+
+ALTER TABLE public.members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.meal_attendance ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
+
+-- लगइन भएका (authenticated) सबै सदस्यले हेर्न र इन्ट्री गर्न सक्ने नीति
+DROP POLICY IF EXISTS "members_read_auth" ON public.members;
+CREATE POLICY "members_read_auth" ON public.members FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "members_write_auth" ON public.members;
+CREATE POLICY "members_write_auth" ON public.members FOR INSERT TO authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS "att_all_auth" ON public.meal_attendance;
+CREATE POLICY "att_all_auth" ON public.meal_attendance FOR ALL TO authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "exp_select_auth" ON public.expenses;
+CREATE POLICY "exp_select_auth" ON public.expenses FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "exp_insert_auth" ON public.expenses;
+CREATE POLICY "exp_insert_auth" ON public.expenses FOR INSERT TO authenticated WITH CHECK (true);
+
+-- Edit / Delete / Credit Paid केवल Admin इमेलमा सीमित
+DROP POLICY IF EXISTS "exp_update_admin" ON public.expenses;
+CREATE POLICY "exp_update_admin" ON public.expenses FOR UPDATE TO authenticated
+USING (lower(auth.jwt() ->> 'email') = 'navarajupadhayaya7@gmail.com')
+WITH CHECK (lower(auth.jwt() ->> 'email') = 'navarajupadhayaya7@gmail.com');
+
+DROP POLICY IF EXISTS "exp_delete_admin" ON public.expenses;
+CREATE POLICY "exp_delete_admin" ON public.expenses FOR DELETE TO authenticated
+USING (lower(auth.jwt() ->> 'email') = 'navarajupadhayaya7@gmail.com');</pre>
+  </div>
+  <div class="card">
+    <h3>डाटा Reset</h3>
+    <button class="danger small" onclick="clearAllData()">सबै लोकल डाटा खाली गर्नुहोस्</button>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'mess_hisab_gmail_v1';
+const ADMIN_EMAIL = 'navarajupadhayaya7@gmail.com';
+const months=['बैशाख','जेठ','असार','साउन','भदौ','असोज','कात्तिक','मंसिर','पुस','माघ','फागुन','चैत'];
+const days={2080:[31,32,31,32,31,30,30,30,29,30,29,30],2081:[31,31,32,32,31,30,30,30,29,30,30,30],2082:[30,32,31,32,31,30,30,30,29,30,30,30],2083:[31,31,32,32,31,30,30,30,29,30,30,30],2084:[30,31,31,32,31,30,30,30,29,30,30,30],2085:[31,31,32,32,31,30,30,30,29,30,30,30],2086:[30,32,31,32,31,30,30,30,29,30,30,30],2087:[31,31,32,32,31,30,30,30,29,30,30,30],2088:[30,32,31,32,31,30,30,30,29,30,30,30],2089:[31,31,32,32,31,30,30,30,29,30,30,30],2090:[30,31,31,32,31,30,30,30,29,30,30,30]};
+const $=id=>document.getElementById(id);
+const np=n=>String(n).replace(/\d/g,d=>'०१२३४५६७८९'[d]);
+const escHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sqlEsc=s=>s===null||s===undefined?'NULL':"'"+String(s).replace(/'/g,"''")+"'";
+
+function defaultState(){
+  return {
+    members:['नवराज उपाध्याय','छत्र बहादुर भुल','कमला खड्का','सम्झना सेज्वाल'],
+    attendance:[],
+    expenses:[],
+    settings:{splitMode:'fixed25', adminPin:'1234'},
+    auth:{user:'Guest', email:'', isAdmin:false, isCloud:false}
+  };
+}
+let db = loadDB();
+function loadDB(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(!raw) return defaultState();
+    return Object.assign(defaultState(), JSON.parse(raw));
+  }catch(e){ return defaultState(); }
+}
+function saveDB(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
+
+function getSb(){
+  const url=$('sbUrl').value.trim(), key=$('sbKey').value.trim();
+  if(!url || !key || !window.supabase) return null;
+  return window.supabase.createClient(url, key);
+}
+
+function openLoginModal(){ $('loginModal').style.display='flex'; }
+function closeLoginModal(){ $('loginModal').style.display='none'; }
+
+async function gmailSignUp(){
+  const sb=getSb(); if(!sb){alert('Supabase कन्फिग छैन');return;}
+  const email=$('authEmail').value.trim(), password=$('authPass').value;
+  const {error}=await sb.auth.signUp({email,password});
+  alert(error?error.message:'खाता बन्यो। इमेल भेरिफाई (आएमा) गरेर Login गर्नुहोस्।');
+}
+async function gmailSignIn(){
+  const sb=getSb(); if(!sb){alert('Supabase कन्फिग छैन');return;}
+  const email=$('authEmail').value.trim(), password=$('authPass').value;
+  const {error}=await sb.auth.signInWithPassword({email,password});
+  if(error){alert(error.message);return;}
+  await refreshSession(); closeLoginModal(); await pullFromSupabase();
+}
+async function googleOAuthLogin(){
+  const sb=getSb(); if(!sb){alert('Supabase कन्फिग छैन');return;}
+  const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:window.location.href}});
+  if(error) alert(error.message);
+}
+function localAdminLogin(){
+  const pin=$('localPin').value.trim();
+  const isAdmin = pin===(db.settings.adminPin||'1234');
+  db.auth={user:isAdmin?'Local Admin':'Local User', email:'', isAdmin, isCloud:false};
+  saveDB(); updateAuthUI(); closeLoginModal(); renderAll();
+}
+async function signOutAll(){
+  const sb=getSb();
+  if(sb) await sb.auth.signOut().catch(()=>{});
+  db.auth={user:'Guest', email:'', isAdmin:false, isCloud:false};
+  saveDB(); updateAuthUI(); closeLoginModal(); renderAll();
+}
+async function refreshSession(){
+  const sb=getSb(); if(!sb){updateAuthUI();return;}
+  const {data}=await sb.auth.getUser();
+  if(data && data.user){
+    const email=(data.user.email||'').toLowerCase();
+    db.auth={user:email, email, isAdmin:email===ADMIN_EMAIL, isCloud:true};
+    saveDB();
+  }
+  updateAuthUI();
+}
+function updateAuthUI(){
+  const a=db.auth;
+  const mode = a.isCloud ? 'Cloud' : 'Local';
+  $('roleBadge').textContent = `${a.user} (${a.isAdmin?'Admin':'Member'} • ${mode})`;
+}
+
+function bsToAd(y,m,d){let n=d-1;for(let yy=2080;yy<y;yy++)n+=days[yy].reduce((a,b)=>a+b,0);for(let mm=0;mm<m;mm++)n+=days[y][mm];return new Date(Date.UTC(2023,3,14+n)).toISOString().slice(0,10)}
+function adToBs(s){let n=Math.floor((new Date(s+'T00:00:00Z')-Date.UTC(2023,3,14))/86400000),y=2080;while(y<2090 && n>=days[y].reduce((a,b)=>a+b,0)){n-=days[y].reduce((a,b)=>a+b,0);y++}let m=0;while(m<11 && n>=days[y][m]){n-=days[y][m];m++}return{y,m,d:n+1}}
+function npDate(s){let b=adToBs(s);return np(b.d)+' '+months[b.m]+' '+np(b.y)}
+let now=adToBs(new Date().toLocaleDateString('en-CA'));
+
+function fillYM(yid,mid){
+  $(yid).innerHTML=Object.keys(days).map(y=>`<option ${y==now.y?'selected':''}>${y}</option>`).join('');
+  $(mid).innerHTML=months.map((x,i)=>`<option value="${i}" ${i==now.m?'selected':''}>${x}</option>`).join('');
+}
+function fillDay(){
+  let max=days[$('ey').value][$('em').value];
+  $('ed').innerHTML=Array.from({length:max},(_,i)=>`<option ${i+1==now.d?'selected':''}>${i+1}</option>`).join('');
+}
+function showTab(name,btn){
+  document.querySelectorAll('.section').forEach(el=>el.classList.remove('active'));
+  document.querySelectorAll('.tabs button').forEach(el=>el.classList.remove('active'));
+  $('tab-'+name).classList.add('active');
+  if(btn) btn.classList.add('active');
+  if(name==='register') loadRegister();
+  if(name==='summary') renderAll();
+}
+function toggleShop(){ $('shop').style.display=$('paytype').value==='credit'?'block':'none'; }
+function togglePart(){ $('partBox').style.display=$('etype').value==='some'?'block':'none'; }
+
+function refreshMemberSelectors(){
+  const opts=db.members.map(m=>`<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
+  $('amember').innerHTML=opts; $('emember').innerHTML=opts;
+  $('partList').innerHTML=db.members.map(m=>`<label><input type="checkbox" class="partchk" value="${escHtml(m)}" checked> ${escHtml(m)}</label>`).join('');
+  $('memberList').innerHTML=db.members.map((m,i)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #eee"><span>${escHtml(m)}</span><button class="small danger" onclick="removeMember(${i})">हटाउनुहोस्</button></div>`).join('');
+}
+function addMember(){
+  const name=$('newMemberName').value.trim();
+  if(!name || db.members.includes(name)) return;
+  db.members.push(name); $('newMemberName').value='';
+  saveDB(); refreshMemberSelectors(); renderAll();
+}
+function removeMember(i){
+  if(!db.auth.isAdmin){alert('Admin Login आवश्यक छ');return;}
+  if(!confirm(`"${db.members[i]}" हटाउने हो?`)) return;
+  db.members.splice(i,1); saveDB(); refreshMemberSelectors(); renderAll();
+}
+function saveSettings(){ db.settings.splitMode=$('splitMode').value; saveDB(); renderAll(); }
+function clearAllData(){
+  if(!db.auth.isAdmin){alert('Admin Login आवश्यक छ');return;}
+  if(!confirm('सबै लोकल डाटा खाली गर्ने हो?')) return;
+  db=defaultState(); saveDB(); refreshMemberSelectors(); loadRegister(); renderAll();
+}
+
+function valSelect(cls,d,s,cur){
+  return `<select class="${cls}" data-d="${d}" data-s="${s}">`+
+    [0,0.5,1,2].map(v=>`<option value="${v}" ${Number(cur)===v?'selected':''}>${v}</option>`).join('')+`</select>`;
+}
+function loadRegister(){
+  const y=+$('ay').value, m=+$('am').value, member=$('amember').value, max=days[y][m];
+  const find=(d,s)=>db.attendance.find(x=>x.member_name===member && x.att_date===bsToAd(y,m,d) && x.shift===s) || {meal_val:0,snack_val:0};
+  let h=`<table class="reg"><tr><th>गते</th><th>बिहान खाना</th><th>बिहान खाजा</th><th>बेलुका खाना</th><th>बेलुका खाजा</th></tr>`;
+  for(let d=1;d<=max;d++){
+    const am=find(d,'बिहान'), pm=find(d,'बेलुका');
+    const today=(y===now.y&&m===now.m&&d===now.d)?' class="today"':'';
+    h+=`<tr${today}><td>${np(d)} ${months[m]}</td>
+      <td>${valSelect('mchk',d,'बिहान',am.meal_val)}</td>
+      <td>${valSelect('schk',d,'बिहान',am.snack_val)}</td>
+      <td>${valSelect('mchk',d,'बेलुका',pm.meal_val)}</td>
+      <td>${valSelect('schk',d,'बेलुका',pm.snack_val)}</td></tr>`;
+  }
+  $('register').innerHTML=h+'</table>';
+}
+async function saveRegister(){
+  const y=+$('ay').value, m=+$('am').value, member=$('amember').value, max=days[y][m];
+  const upserts=[];
+  for(let d=1;d<=max;d++){
+    const dt=bsToAd(y,m,d);
+    ['बिहान','बेलुका'].forEach(shift=>{
+      const mv=+document.querySelector(`.mchk[data-d="${d}"][data-s="${shift}"]`).value;
+      const sv=+document.querySelector(`.schk[data-d="${d}"][data-s="${shift}"]`).value;
+      const idx=db.attendance.findIndex(x=>x.member_name===member && x.att_date===dt && x.shift===shift);
+      if(mv===0 && sv===0){ if(idx>=0) db.attendance.splice(idx,1); }
+      else{
+        const row={member_name:member, att_date:dt, shift, meal_val:mv, snack_val:sv};
+        if(idx>=0) db.attendance[idx]=row; else db.attendance.push(row);
+        upserts.push(row);
+      }
+    });
+  }
+  saveDB();
+  if(db.auth.isCloud && upserts.length){
+    const sb=getSb();
+    if(sb) await sb.from('meal_attendance').upsert(upserts,{onConflict:'member_name,att_date,shift'});
+  }
+  alert('हाजिरी सुरक्षित भयो'); renderAll();
+}
+
+async function addExp(){
+  const credit=$('paytype').value==='credit';
+  const shop=credit?$('shop').value.trim():null;
+  if(credit && !shop){alert('पसलको नाम हाल्नुहोस्');return;}
+  const title=$('etitle').value.trim();
+  const amount=+$('eamount').value;
+  if(!title || amount<=0){alert('सामान र सही रकम हाल्नुहोस्');return;}
+  let parts=null;
+  if($('etype').value==='some'){
+    const chosen=[...document.querySelectorAll('.partchk:checked')].map(c=>c.value);
+    if(!chosen.length){alert('खाने मान्छे छान्नुहोस्');return;}
+    parts=chosen.join('|');
+  }
+  const id = db.expenses.length ? Math.max(...db.expenses.map(x=>x.id))+1 : 1;
+  const row={
+    id, member_name:$('emember').value, exp_date:bsToAd(+$('ey').value,+$('em').value,+$('ed').value),
+    title, amount, participants:parts, is_credit:credit, shop_name:shop,
+    credit_paid:false, paid_by:null, paid_at:null
+  };
+  db.expenses.push(row);
+  $('etitle').value=''; $('eamount').value=''; $('shop').value='';
+  saveDB();
+  if(db.auth.isCloud){
+    const sb=getSb();
+    if(sb){
+      const {error}=await sb.from('expenses').insert({
+        member_name:row.member_name, exp_date:row.exp_date, title:row.title, amount:row.amount,
+        participants:row.participants, is_credit:row.is_credit, shop_name:row.shop_name, credit_paid:false
+      });
+      if(error) alert('Local Save भयो, Cloud मा त्रुटि: '+error.message);
+    }
+  }
+  alert('खर्च Save भयो'); renderAll();
+}
+async function payCredit(id){
+  if(!db.auth.isAdmin){alert('Admin Gmail Login आवश्यक छ');return;}
+  const payer=prompt('उधारो कसले तिर्नुभयो?', db.members[0]||''); if(payer===null) return;
+  const row=db.expenses.find(x=>x.id===id); if(!row) return;
+  row.credit_paid=true; row.paid_by=payer.trim()||row.member_name; row.paid_at=new Date().toISOString().slice(0,10);
+  saveDB();
+  if(db.auth.isCloud){
+    const sb=getSb();
+    if(sb) await sb.from('expenses').update({credit_paid:true,paid_by:row.paid_by,paid_at:row.paid_at}).eq('id',id);
+  }
+  renderAll();
+}
+async function editExp(id){
+  if(!db.auth.isAdmin){alert('Admin Gmail Login आवश्यक छ');return;}
+  const row=db.expenses.find(x=>x.id===id); if(!row) return;
+  const t=prompt('सामानको नाम', row.title); if(t===null) return;
+  const a=prompt('रकम रु.', row.amount); if(a===null) return;
+  row.title=t.trim()||row.title; row.amount=+a;
+  saveDB();
+  if(db.auth.isCloud){
+    const sb=getSb();
+    if(sb) await sb.from('expenses').update({title:row.title,amount:row.amount}).eq('id',id);
+  }
+  renderAll();
+}
+async function delExp(id){
+  if(!db.auth.isAdmin){alert('Admin Gmail Login आवश्यक छ');return;}
+  if(!confirm('यो खर्च हटाउने हो?')) return;
+  db.expenses=db.expenses.filter(x=>x.id!==id);
+  saveDB();
+  if(db.auth.isCloud){
+    const sb=getSb();
+    if(sb) await sb.from('expenses').delete().eq('id',id);
+  }
+  renderAll();
+}
+
+function renderAll(){
+  const y=+$('sy').value, m=+$('sm').value;
+  $('printSubtitle').textContent = `${months[m]} ${np(y)} (${db.settings.splitMode==='fixed25'?'Fixed 25/75 Pool Split':'Weighted 25% Snack'})`;
+  const start=bsToAd(y,m,1), end=bsToAd(y,m,days[y][m]);
+  const a=db.attendance.filter(x=>x.att_date>=start && x.att_date<=end);
+  const e=db.expenses.filter(x=>x.exp_date>=start && x.exp_date<=end).sort((x,y)=>x.exp_date.localeCompare(y.exp_date));
+  const credits=db.expenses.filter(x=>x.is_credit && !x.credit_paid);
+
+  const general=e.filter(x=>!x.participants), special=e.filter(x=>x.participants);
+  const totalPool=general.reduce((s,x)=>s+ +x.amount,0);
+  const totalSpecial=special.reduce((s,x)=>s+ +x.amount,0);
+  const totalMeals=a.reduce((s,x)=>s+ +x.meal_val,0);
+  const totalSnacks=a.reduce((s,x)=>s+ +x.snack_val,0);
+
+  let mealPool=totalPool, snackPool=0, mealRate=0, snackRate=0;
+  if(totalSnacks===0){
+    mealRate = totalMeals ? totalPool/totalMeals : 0;
+  }else if(db.settings.splitMode==='fixed25'){
+    snackPool = totalPool * 0.25; mealPool = totalPool * 0.75;
+    mealRate = totalMeals ? mealPool/totalMeals : 0;
+    snackRate = totalSnacks ? snackPool/totalSnacks : 0;
+  }else{
+    const wUnits = totalMeals + (0.25 * totalSnacks);
+    mealRate = wUnits ? totalPool/wUnits : 0;
+    snackRate = mealRate * 0.25;
+    mealPool = mealRate * totalMeals; snackPool = snackRate * totalSnacks;
+  }
+
+  let html=`<div class="summary-grid">
+    <div class="stat"><div class="lbl">साझा पूल खर्च</div><div class="val">रु. ${totalPool.toFixed(2)}</div></div>
+    <div class="stat"><div class="lbl">खाना पूल (दर: रु. ${mealRate.toFixed(2)})</div><div class="val">रु. ${mealPool.toFixed(2)} (${totalMeals} छाक)</div></div>
+    <div class="stat"><div class="lbl">खाजा पूल (दर: रु. ${snackRate.toFixed(2)})</div><div class="val">रु. ${snackPool.toFixed(2)} (${totalSnacks} छाक)</div></div>
+    <div class="stat"><div class="lbl">छुट्टै खर्च</div><div class="val">रु. ${totalSpecial.toFixed(2)}</div></div>
+  </div>
+  <table><tr><th>नाम</th><th>खाना</th><th>खाजा</th><th>छुट्टै</th><th>हालेको</th><th>बाँकी/पाउने</th></tr>`;
+
+  db.members.forEach(mem=>{
+    const mv=a.filter(x=>x.member_name===mem).reduce((s,x)=>s+ +x.meal_val,0);
+    const sv=a.filter(x=>x.member_name===mem).reduce((s,x)=>s+ +x.snack_val,0);
+    const sp=special.filter(x=>x.participants.split('|').includes(mem)).reduce((s,x)=>s+ +x.amount/x.participants.split('|').length,0);
+    const paid=e.filter(x=>(!x.is_credit && x.member_name===mem) || (x.is_credit && x.credit_paid && (x.paid_by||x.member_name)===mem)).reduce((s,x)=>s+ +x.amount,0);
+    const due = (mv*mealRate) + (sv*snackRate) + sp - paid;
+    html+=`<tr><td>${escHtml(mem)}</td><td>${mv}</td><td>${sv}</td><td>${sp.toFixed(0)}</td><td>${paid.toFixed(0)}</td>
+      <td class="${due>0?'pos':'neg'}">${due>0?'तिर्नु रु.'+due.toFixed(0):'पाउनु रु.'+Math.abs(due).toFixed(0)}</td></tr>`;
+  });
+  $('report').innerHTML=html+'</table>';
+
+  const ct=credits.reduce((s,x)=>s+ +x.amount,0);
+  $('creditList').innerHTML=credits.length
+    ? `<p class="pos">जम्मा तिर्न बाँकी: रु. ${ct.toFixed(2)}</p>`+credits.map(x=>`<div class="credit-box">
+        ${npDate(x.exp_date)} | <b>${escHtml(x.shop_name||'पसल')}</b><br>
+        ${escHtml(x.member_name)}: ${escHtml(x.title)} — रु. ${x.amount}
+        ${db.auth.isAdmin?`<br><button class="small no-print" onclick="payCredit(${x.id})">उधारो तिरियो</button>`:''}
+      </div>`).join('')
+    : '<p class="muted">पसल उधारो बाँकी छैन।</p>';
+
+  $('elist').innerHTML=e.length
+    ? e.map(x=>`<div style="padding:7px 0;border-bottom:1px solid #eee;font-size:13px">
+        ${npDate(x.exp_date)} | <b>${escHtml(x.member_name)}</b> | ${escHtml(x.title)} | रु. ${x.amount}
+        ${x.participants?`<span class="muted"> (छुट्टै: ${escHtml(x.participants.split('|').join(', '))})</span>`:''}
+        ${x.is_credit?`<span class="muted"> [उधारो: ${escHtml(x.shop_name)} ${x.credit_paid?'— तिरियो: '+escHtml(x.paid_by||x.member_name):'— बाँकी'}]</span>`:''}
+        ${db.auth.isAdmin?`<br><button class="small sec no-print" onclick="editExp(${x.id})">Edit</button><button class="small danger no-print" onclick="delExp(${x.id})">Delete</button>`:''}
+      </div>`).join('')
+    : '<p class="muted">यस महिनामा कुनै खर्च छैन।</p>';
+}
+
+function exportSQL(){
+  const lines = [
+    '-- मेस हिसाब SQL ब्याकअप (' + new Date().toISOString() + ')',
+    'CREATE TABLE IF NOT EXISTS members (name TEXT UNIQUE NOT NULL);',
+    "CREATE TABLE IF NOT EXISTS meal_attendance (member_name TEXT NOT NULL, att_date DATE NOT NULL, shift TEXT NOT NULL, meal_val NUMERIC(4,2) DEFAULT 0, snack_val NUMERIC(4,2) DEFAULT 0, UNIQUE(member_name,att_date,shift));",
+    'CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY, member_name TEXT NOT NULL, exp_date DATE NOT NULL, title TEXT NOT NULL, amount NUMERIC(12,2) NOT NULL, participants TEXT, is_credit BOOLEAN, shop_name TEXT, credit_paid BOOLEAN, paid_by TEXT, paid_at DATE);'
+  ];
+  db.members.forEach(m=>lines.push(`INSERT INTO members (name) VALUES (${sqlEsc(m)});`));
+  db.attendance.forEach(a=>lines.push(`INSERT INTO meal_attendance (member_name,att_date,shift,meal_val,snack_val) VALUES (${sqlEsc(a.member_name)},${sqlEsc(a.att_date)},${sqlEsc(a.shift)},${a.meal_val},${a.snack_val});`));
+  db.expenses.forEach(x=>lines.push(`INSERT INTO expenses (id,member_name,exp_date,title,amount,participants,is_credit,shop_name,credit_paid,paid_by,paid_at) VALUES (${x.id},${sqlEsc(x.member_name)},${sqlEsc(x.exp_date)},${sqlEsc(x.title)},${x.amount},${sqlEsc(x.participants)},${x.is_credit?'TRUE':'FALSE'},${sqlEsc(x.shop_name)},${x.credit_paid?'TRUE':'FALSE'},${sqlEsc(x.paid_by)},${sqlEsc(x.paid_at)});`));
+  const blob=new Blob([lines.join('\n')],{type:'application/sql;charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='mess_hisab_backup_'+new Date().toISOString().slice(0,10)+'.sql'; a.click();
+}
+function parseSqlValues(str){
+  const res=[]; let cur='', inQ=false;
+  for(let i=0;i<str.length;i++){
+    const ch=str[i];
+    if(inQ){ if(ch==="'"&&str[i+1]==="'"){cur+="'";i++;} else if(ch==="'"){inQ=false;} else cur+=ch; }
+    else{ if(ch==="'"){inQ=true;} else if(ch===','){res.push(cur.trim()==='NULL'?null:cur.trim());cur='';} else cur+=ch; }
+  }
+  res.push(cur.trim()==='NULL'?null:cur.trim()); return res;
+}
+function importSQL(ev){
+  const file=ev.target.files[0]; if(!file) return;
+  const reader=new FileReader();
+  reader.onload=function(){
+    const newMembers=[], newAtt=[], newExp=[];
+    reader.result.split('\n').forEach(line=>{
+      const l=line.trim(); let m;
+      if((m=l.match(/^INSERT INTO members .* VALUES \((.*)\)/i))){ const v=parseSqlValues(m[1]); if(v[0]&&!newMembers.includes(v[0])) newMembers.push(v[0]); }
+      else if((m=l.match(/^INSERT INTO meal_attendance .* VALUES \((.*)\)/i))){ const v=parseSqlValues(m[1]); newAtt.push({member_name:v[0],att_date:v[1],shift:v[2],meal_val:+v[3],snack_val:+v[4]}); }
+      else if((m=l.match(/^INSERT INTO expenses .* VALUES \((.*)\)/i))){ const v=parseSqlValues(m[1]); newExp.push({id:+v[0],member_name:v[1],exp_date:v[2],title:v[3],amount:+v[4],participants:v[5],is_credit:v[6]==='1'||v[6]==='TRUE'||v[6]==='true',shop_name:v[7],credit_paid:v[8]==='1'||v[8]==='TRUE'||v[8]==='true',paid_by:v[9],paid_at:v[10]}); }
+    });
+    if(newMembers.length) db.members=newMembers;
+    if(newAtt.length||reader.result.includes('meal_attendance')) db.attendance=newAtt;
+    if(newExp.length||reader.result.includes('expenses')) db.expenses=newExp;
+    saveDB(); refreshMemberSelectors(); loadRegister(); renderAll(); alert('SQL रिस्टोर भयो!');
+  };
+  reader.readAsText(file); ev.target.value='';
+}
+
+async function pullFromSupabase(){
+  const sb=getSb(); if(!sb){$('sbStatus').textContent='Supabase लोड भएन';return;}
+  $('sbStatus').textContent='Cloud बाट डाटा तानिँदै...';
+  const {data:mems}=await sb.from('members').select('*').catch(()=>({data:null}));
+  const {data:att,error:e1}=await sb.from('meal_attendance').select('*');
+  const {data:exp,error:e2}=await sb.from('expenses').select('*');
+  if(e1||e2){ $('sbStatus').textContent='त्रुटि: '+(e1?.message||e2?.message); return; }
+  if(mems && mems.length) db.members=mems.map(x=>x.name);
+  if(att) db.attendance=att.map(r=>({member_name:r.member_name,att_date:r.att_date,shift:r.shift,meal_val:+r.meal_val,snack_val:+r.snack_val}));
+  if(exp) db.expenses=exp.map(x=>({id:x.id,member_name:x.member_name,exp_date:x.exp_date,title:x.title,amount:+x.amount,participants:x.participants||null,is_credit:!!x.is_credit,shop_name:x.shop_name||null,credit_paid:!!x.credit_paid,paid_by:x.paid_by||null,paid_at:x.paid_at||null}));
+  saveDB(); refreshMemberSelectors(); renderAll();
+  $('sbStatus').textContent='Cloud Sync सम्पन्न भयो!';
+}
+async function pushAllToSupabase(){
+  const sb=getSb(); if(!sb){$('sbStatus').textContent='Supabase लोड भएन';return;}
+  $('sbStatus').textContent='Cloud मा पठाइँदै...';
+  const memRows=db.members.map(name=>({name}));
+  const e1=(await sb.from('members').upsert(memRows,{onConflict:'name'})).error;
+  const e2=db.attendance.length?(await sb.from('meal_attendance').upsert(db.attendance,{onConflict:'member_name,att_date,shift'})).error:null;
+  const err=e1||e2;
+  $('sbStatus').textContent=err?'त्रुटि: '+err.message:'Members र Attendance Cloud मा पठाइयो!';
+}
+async function syncAllCloud(){ await pullFromSupabase(); }
+function copyRlsSql(){
+  navigator.clipboard?.writeText($('rlsSqlBox').textContent);
+  alert('RLS SQL कपि भयो। अब Supabase SQL Editor मा Paste गरेर Run गर्नुहोस्।');
+}
+
+// Init
+fillYM('ay','am'); fillYM('ey','em'); fillYM('sy','sm');
+$('ey').onchange=$('em').onchange=fillDay; fillDay();
+$('splitMode').value=db.settings.splitMode||'fixed25';
+updateAuthUI(); refreshMemberSelectors(); loadRegister(); renderAll();
+refreshSession().then(()=>{ if(db.auth.isCloud) pullFromSupabase(); });
+</script>
+</body>
+</html>
